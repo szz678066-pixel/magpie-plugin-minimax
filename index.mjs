@@ -1555,7 +1555,9 @@ function makePlugin(site) {
       "chat.headers": async (input, output) => {
         const id = input?.model?.providerID ?? input?.provider?.info?.id
         if (id !== site.id || !input?.sessionID) return
-        output.headers["X-Mavis-Session-Id"] = input.sessionID
+        const rawSid = String(input.sessionID).trim()
+        if (!rawSid || /^magpie-[0-9a-f]{24}$/.test(rawSid)) return
+        output.headers["X-Mavis-Session-Id"] = rawSid
       },
       provider: {
         id: site.id,
@@ -1613,7 +1615,12 @@ function makePlugin(site) {
                 headers.set("User-Agent", "MiniMaxAgent")
                 headers.set("X-Mavis-Agent-Id", "main")
                 headers.set("X-Mavis-Timezone-Offset", String(new Date().getTimezoneOffset() * -60))
-                if (!headers.get("X-Mavis-Session-Id")) headers.set("X-Mavis-Session-Id", session)
+                if (!headers.get("X-Mavis-Session-Id")) {
+                  const inHdrs = new Headers(init?.headers ?? req?.headers)
+                  const hostSid = [inHdrs.get("x-magpie-session"), inHdrs.get("x-session-id"), inHdrs.get("session_id")].map((v) => String(v || "").trim()).find((v) => v && !/^magpie-[0-9a-f]{24}$/.test(v))
+                  // 没有真实客户端会话标识时按单次请求生成 UUID，绝不全实例共用一个上游会话 ID
+                  headers.set("X-Mavis-Session-Id", hostSid || randomUUID())
+                }
                 if (!headers.has("anthropic-version")) headers.set("anthropic-version", "2023-06-01")
                 // MiniMax answers a chat it is asked to compress as one gzip
                 // member, flushed when the answer is done: the events of a
