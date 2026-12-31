@@ -1037,13 +1037,14 @@ function creditsWindow(batches, now = Date.now()) {
   if (!(total > 0)) return undefined
   const used = Math.max(0, total - left)
   const round = (n) => Math.round(n * 100) / 100
+  const fmt = (n) => round(n).toLocaleString("zh-CN", { maximumFractionDigits: 2 })
   return {
-    name: "Credits",
+    name: "套餐额度",
     used: (100 * used) / total,
-    display: `${round(used)} / ${round(total)}`,
+    display: `已用 ${fmt(used)} / ${fmt(total)} · 剩余 ${fmt(left)}`,
     amount: round(used),
     limit: round(total),
-    unit: "credits",
+    unit: "积分",
     ...(soonest ? { runsOutAt: new Date(soonest.at).toISOString(), runsOut: round(soonest.n) } : {}),
     ...(free ? { free: true } : {}),
   }
@@ -1079,11 +1080,22 @@ function onCredits(windows, cw, hasPlan) {
 // replaced for new subscribers.
 function usageOf(m, windows = []) {
   const line = /^(plus|max|ultra)$/i.test(m.tier ?? "") ? "Token Plan " : "M Plan "
-  const plan = m.hasTokenPlan ? (m.title ?? (m.tier ? line + m.tier : "M Plan")) : m.unknown ? undefined : "Free"
+  const tierZh = { plus: "Plus", max: "Max", ultra: "Ultra" }[String(m.tier ?? "").toLowerCase()]
+  const plan = m.hasTokenPlan
+    ? (m.title ?? (tierZh ? `${line.trim()} ${tierZh}` : "M Plan"))
+    : m.unknown ? undefined : "免费版"
+  const cw = windows.find((w) => w.name === "套餐额度")
+  let balance
+  if (cw && cw.limit != null) {
+    const left = Math.max(0, Math.round((cw.limit - (cw.amount ?? 0)) * 100) / 100)
+    balance = `剩余 ${left.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 积分（共 ${cw.limit.toLocaleString("zh-CN")} 积分，已用 ${(cw.amount ?? 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}）`
+  } else if (m.balance !== undefined) {
+    balance = `剩余 ${credits(m.balance).replace(" credits", "")} 积分`
+  }
   return {
     ...(plan ? { plan } : {}),
     ...(m.hasTokenPlan && m.expiresAt ? { until: new Date(m.expiresAt < 1e12 ? m.expiresAt * 1000 : m.expiresAt).toISOString() } : {}),
-    ...(m.balance !== undefined ? { balance: credits(m.balance) } : {}),
+    ...(balance ? { balance } : {}),
     windows,
   }
 }
