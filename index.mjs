@@ -1158,16 +1158,17 @@ async function hasPaidPlan(site, access) {
 // including today.
 async function checkinOf(site, access, userID) {
   if (!String(userID ?? "").trim()) userID = (await identity(site, access)).realUserID
+  const midnight = new Date(Math.floor((Date.now() + 8 * 3600_000) / 86_400_000 + 1) * 86_400_000 - 8 * 3600_000).toISOString()
   let panel
   try {
     panel = await checkinCall(site, access, userID, "/minimax-cloud/api/v1/signin/status", undefined, "check-in status")
   } catch (e) {
     if (site.id === "minimax-code-global" && e?.codes?.has(GLOBAL_CHECKIN_UNAVAILABLE_CODE)) {
-      return { outcome: "ineligible", message: GLOBAL_CHECKIN_UNAVAILABLE_MSG }
+      return { outcome: "ineligible", message: GLOBAL_CHECKIN_UNAVAILABLE_MSG, until: midnight, signIn: "kept" }
     }
     if (site.id === "minimax-code-global" && e?.status === 500 && e?.codes?.has(GLOBAL_CHECKIN_PAID_CODE)) {
       if ((await hasPaidPlan(site, access)) !== true) {
-        return { outcome: "ineligible", message: GLOBAL_CHECKIN_PAID_MSG }
+        return { outcome: "ineligible", message: GLOBAL_CHECKIN_PAID_MSG, until: midnight, signIn: "kept" }
       }
     }
     throw e
@@ -1180,7 +1181,7 @@ async function checkinOf(site, access, userID) {
   const claimable = sorted.filter((d) => d?.status === 2)
   if (todays.length > 1 || claimable.length > 1) throw new Error("check-in status: malformed panel")
   const today = todays[0]
-  if (!today) return { outcome: "inactive" }
+  if (!today) return { outcome: "inactive", message: "今日签到面板尚未刷新到当天", until: midnight, signIn: "kept" }
   const streakFrom = (i) => {
     let n = 0
     for (let j = i; j >= 0 && sorted[j]?.status === 3; j--) n++
@@ -1188,19 +1189,28 @@ async function checkinOf(site, access, userID) {
   }
   if (today.status === 3) {
     const points = pos(today, "points")
-    return { outcome: "done", ...(points ? { credit: points } : {}), streak: streakFrom(sorted.indexOf(today)) }
+    const bonus = pos(today, "bonus_points")
+    const total = points !== undefined ? points + (bonus ?? 0) : undefined
+    return {
+      outcome: "done",
+      ...(total ? { credit: total } : {}),
+      streak: streakFrom(sorted.indexOf(today)),
+      message: `今天已签到${total ? `，当日 +${total} 积分` : ""}（第 ${today.day_no} 天）`,
+    }
   }
   if (today.status === 2) {
     const claim = await checkinCall(site, access, userID, "/minimax-cloud/api/v1/signin/claim", {}, "check-in claim")
     const r = pos(claim?.data, "claim_result")
     const credit = pos(claim?.data, "points")
-    const got = { ...(credit ? { credit } : {}), streak: streakFrom(sorted.indexOf(today) - 1) + 1 }
-    if (r === 1) return { outcome: "claimed", ...got }
-    if (r === 2) return { outcome: "done", ...got }
+    const basePoints = pos(today, "points")
+    const gotCredit = credit ?? basePoints
+    const got = { ...(gotCredit ? { credit: gotCredit } : {}), streak: streakFrom(sorted.indexOf(today) - 1) + 1 }
+    if (r === 1) return { outcome: "claimed", ...got, message: gotCredit ? `签到成功，+${gotCredit} 积分` : "签到成功" }
+    if (r === 2) return { outcome: "done", ...got, message: gotCredit ? `今天已签到，+${gotCredit} 积分` : "今天已签到" }
     throw new Error(`check-in claim: unknown claim_result ${JSON.stringify(claim?.data?.claim_result)}`)
   }
-  if (today.status === 4) return { outcome: "ineligible" }
-  return { outcome: "inactive" } // 1: the day hasn't started
+  if (today.status === 4) return { outcome: "ineligible", message: "今日签到对该账号不可领（面板 status=4）", until: midnight, signIn: "kept" }
+  return { outcome: "inactive", message: "今日签到尚未开放（面板 status=1）", until: midnight, signIn: "kept" }
 }
 
 // ---- requests -----------------------------------------------------------------
@@ -1724,7 +1734,7 @@ function makePlugin(site) {
             return new Date(Math.floor((now + 8 * 3600_000) / 86_400_000 + 1) * 86_400_000 - 8 * 3600_000).toISOString()
           }
           const auth = await getAuth()
-          if (auth?.type !== "oauth" || !auth.access) return { outcome: "failed", message: "not signed in", signIn: "kept" }
+          if (auth?.type !== "oauth" || !auth.access) return { outcome: "failed", message: "not signed in", until: nextMidnight(), signIn: "kept" }
           let a
           try {
             ;({ a } = await fresh(getAuth))
@@ -1740,8 +1750,16 @@ function makePlugin(site) {
             const isExpired = e instanceof SignInExpired || e?.signIn === "expired"
             return { outcome: "failed", message: msg, until: nextMidnight(), signIn: isExpired ? "expired" : "kept" }
           }
+          const normalize = (r) => {
+            if (!r || r.outcome === "claimed" || r.outcome === "done") return r
+            const o = { ...r }
+            if (!o.message) o.message = o.outcome === "captcha" ? "签到需要滑块/安全验证" : o.outcome === "ineligible" ? "该账号当前不可签到" : "今日签到暂未开放"
+            if (!o.until) o.until = nextMidnight()
+            if (o.signIn === undefined) o.signIn = "kept"
+            return o
+          }
           try {
-            return await checkinOf(site, a.access, a.realUserID)
+            return normalize(await checkinOf(site, a.access, a.realUserID))
           } catch (e) {
             if (!(e instanceof AccountRefused && (e.status === 401 || e.status === 403))) return classify(e)
             try {
@@ -1750,7 +1768,7 @@ function makePlugin(site) {
               return classify(e2)
             }
             try {
-              return await checkinOf(site, a.access, undefined)
+              return normalize(await checkinOf(site, a.access, undefined))
             } catch (e2) {
               if (e2 instanceof AccountRefused) {
                 return { outcome: "failed", message: String(e2.message ?? e2), until: nextMidnight(), signIn: "kept" }
