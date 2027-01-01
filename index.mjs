@@ -529,20 +529,23 @@ async function siteFetch(site, url, init = {}, what = site.name) {
 // quarter of the way in. Every boundary probe used max_tokens 16, so
 // whether max_tokens counts against the input cap is not established.
 const VERIFIED_LIMITS = {
-  "MiniMax-M3.1-Flash": { context: 204800, output: 524288 },
-  "MiniMax-M3.1-Flash-Preview": { context: 204800, output: 524288 },
-  "MiniMax-M3": { context: 204800, output: 524288 },
-  "MiniMax-M4": { context: 204800, output: 262144 },
+  "MiniMax-M3.1-Flash": { context: 512000, output: 128000 },
+  "MiniMax-M3.1-Flash-Preview": { context: 512000, output: 128000 },
+  "MiniMax-M3": { context: 512000, output: 128000 },
+  "MiniMax-M4": { context: 400000, output: 128000 },
+  "DeepSeek-Flash": { context: 400000, output: 128000 },
 }
 
 // limits is a model's context and output: the verified ones where they are
 // known, the advertised ones otherwise.
 function limits(id, context, output) {
   const v = VERIFIED_LIMITS[id]
-  const rawCtx = Number(v ? v.context : context)
-  const ctx = Number.isFinite(rawCtx) && rawCtx > 0 && rawCtx < 1_000_000 ? rawCtx : 204_800
-  const rawOut = Number(v ? v.output : output)
-  const out = Number.isFinite(rawOut) && rawOut > 0 ? Math.min(rawOut, ctx) : Math.min(131_072, ctx)
+  const liveCtx = Number(context)
+  const liveOut = Number(output)
+  const rawCtx = Number.isFinite(liveCtx) && liveCtx > 0 && liveCtx <= 10_000_000 ? liveCtx : Number(v ? v.context : 0)
+  const ctx = Number.isFinite(rawCtx) && rawCtx > 0 ? rawCtx : 400_000
+  const rawOut = Number.isFinite(liveOut) && liveOut > 0 ? liveOut : Number(v ? v.output : 0)
+  const out = Number.isFinite(rawOut) && rawOut > 0 ? rawOut : Math.min(128_000, ctx)
   return { context: ctx, output: out }
 }
 
@@ -560,8 +563,8 @@ function mostOf(m, limit) {
 // thinking: "switchable" (on or off), "forced_on" (always on, at an effort)
 // inputs: what its modalities.input says the model takes (#985)
 const MODELS = [
-  { id: "MiniMax-M3.1-Flash-Preview", name: "M3.1-Flash-Preview", context: 204800, output: 524288, inputs: ["text", "image", "video"], thinking: "forced_on", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "MiniMax-M3", name: "MiniMax-M3", context: 204800, output: 524288, inputs: ["text", "image", "video"], thinking: "switchable", efforts: [] },
+  { id: "MiniMax-M3.1-Flash-Preview", name: "M3.1-Flash-Preview", context: 512000, output: 128000, inputs: ["text", "image", "video"], thinking: "forced_on", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "MiniMax-M3", name: "MiniMax-M3", context: 512000, output: 128000, inputs: ["text", "image", "video"], thinking: "switchable", efforts: [] },
   { id: "MiniMax-M2.7", name: "MiniMax-M2.7", context: 200000, output: 128000, inputs: ["text"], thinking: "on", efforts: [] },
   { id: "MiniMax-M2.7-highspeed", name: "MiniMax-M2.7-highspeed", context: 200000, output: 128000, inputs: ["text"], thinking: "on", efforts: [] },
 ]
