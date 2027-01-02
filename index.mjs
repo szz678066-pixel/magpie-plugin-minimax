@@ -874,13 +874,18 @@ class SignInExpired extends Error {
 // signed is a request of MiniMax Code's account API, signed as mcode signs
 // one: yy over the path and query, the body ("{}" for a GET) and the time;
 // x-signature over the time (and the body of a POST).
+// per-account device id: one account one id, never "0" shared by every account
+function mcodeDeviceId(userID) {
+  const u = String(userID ?? "").trim() || "anon"
+  return String(parseInt(createHash("sha256").update("mcode-device-v1|" + u).digest("hex").slice(0, 12), 16) % 900000000000 + 100000000000)
+}
 function signed(site, path, { access, userID, body, origin = site.agent, query, now = Date.now(), tz = new Date().getTimezoneOffset() * -60, platform = process.platform } = {}) {
   const url = new URL(path, origin)
   url.search = new URLSearchParams({
     device_platform: "mcode", biz_id: "3", app_id: "3001", version_code: "22201",
     ...query,
     unix: String(now), timezone_offset: String(tz), sys_language: site.lang, lang: site.lang,
-    device_id: "0", os_name: platform, browser_name: "mcode", user_id: String(userID ?? "").trim() || "0", client: "mcode",
+    device_id: mcodeDeviceId(userID), os_name: platform, browser_name: "mcode", user_id: String(userID ?? "").trim() || "0", client: "mcode",
   }).toString()
   const at = url.pathname + url.search
   const ts = Math.floor(now / 1000)
